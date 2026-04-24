@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>警政報告自動生成系統</title>
+    
+    <!-- PWA 手機快捷入口與 App 化設定 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="報告生成器">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#1e293b">
+    
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 React 與 ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- 引入 Babel 用於解析 JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- 引入 Lucide 圖標 -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            /* 防止手機端長按彈出選單影響操作體驗 (選填) */
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* 針對行動端優化 textarea 高度 */
+        @media (max-width: 768px) {
+            .preview-area {
+                min-height: 350px !important;
+            }
+        }
+        /* 避免 iOS 橡皮筋回彈效果干擾 App 體驗 */
+        html, body {
+            overscroll-behavior-y: contain;
+        }
+    </style>
+</head>
+<body class="bg-slate-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // 自定義 Lucide 圖標組件
+        const Icon = ({ name, className }) => {
+            const iconRef = useRef(null);
+            useEffect(() => {
+                if (iconRef.current) {
+                    const icon = lucide.icons[name];
+                    if (icon) {
+                        lucide.createIcons({
+                            icons: { [name]: icon },
+                            attrs: { class: className }
+                        });
+                    }
+                }
+            }, [name, className]);
+            return <i ref={iconRef} data-lucide={name} className={className}></i>;
+        };
+
+        function App() {
+            // --- 表單狀態管理 ---
+            const [unit, setUnit] = useState('偵查隊');
+            const [caseType, setCaseType] = useState('');
+            const [reportTime, setReportTime] = useState('');
+            const [location, setLocation] = useState('');
+            const [reportType, setReportType] = useState('初報');
+            
+            const [personRole, setPersonRole] = useState('嫌疑人');
+            const [customPersonRole, setCustomPersonRole] = useState('');
+            const [personName, setPersonName] = useState('');
+            const [idNumber, setIdNumber] = useState('');
+            const [birthDate, setBirthDate] = useState('');
+            
+            const [summary, setSummary] = useState('');
+            const [isSummaryEdited, setIsSummaryEdited] = useState(false);
+            
+            const [reporterName, setReporterName] = useState('');
+            
+            // --- UI 狀態 ---
+            const [generatedText, setGeneratedText] = useState('');
+            const [isCopied, setIsCopied] = useState(false);
+
+            const options = {
+                units: ['偵查隊', '覺民所', '民族所', '鼎山所', '陽明所', '鼎金所', '交通分隊'],
+                reportTypes: ['初報', '續報', '結報'],
+                personRoles: ['嫌疑人', '報案人', '其他']
+            };
+
+            // 轉換民國格式
+            const formatToMinguo = (dateTimeStr) => {
+                if (!dateTimeStr) return '[時間]';
+                try {
+                    const date = new Date(dateTimeStr);
+                    if (isNaN(date.getTime())) return '[時間錯誤]';
+                    const minguoYear = date.getFullYear() - 1911;
+                    const month = String(date.getMonth() + 1).padStart(2, '0');
+                    const day = String(date.getDate()).padStart(2, '0');
+                    const hours = String(date.getHours()).padStart(2, '0');
+                    const minutes = String(date.getMinutes()).padStart(2, '0');
+                    return `${minguoYear}年${month}月${day}日 ${hours}時${minutes}分`;
+                } catch (e) {
+                    return '[時間]';
+                }
+            };
+
+            // 自動同步摘要開頭
+            useEffect(() => {
+                if (!isSummaryEdited && (reportTime || location)) {
+                    const timeStr = formatToMinguo(reportTime);
+                    const locStr = location ? location : '[地點]';
+                    setSummary(`(一)、於 ${timeStr} 在 ${locStr} 發生`);
+                }
+            }, [reportTime, location, isSummaryEdited]);
+
+            const handleGenerate = () => {
+                const actualPersonRole = personRole === '其他' && customPersonRole ? customPersonRole : personRole;
+                const minguoTime = formatToMinguo(reportTime);
+
+                const lines = [
+                    `一、單位：${unit}(${reportType})`,
+                    `二、案類：${caseType || '未填寫'}`,
+                    `三、報案時間：${minguoTime}`,
+                    `四、地點：${location || '未填寫'}`,
+                    `五、身分：${actualPersonRole} ${personName || '未具名'}(${idNumber || '未填身分證'}, ${birthDate || '未填生日'})`,
+                    `六、案情摘要：\n${summary || '無'}`,
+                    `七、職 報告人：${reporterName}`
+                ];
+                setGeneratedText(lines.join('\n'));
+                setIsCopied(false);
+            };
+
+            // 強化版一鍵複製邏輯
+            const handleCopy = () => {
+                if (!generatedText) return;
+                
+                const finalizeCopy = () => {
+                    setIsCopied(true);
+                    setTimeout(() => setIsCopied(false), 2000);
+                };
+
+                // 優先使用新版 API
+                if (navigator.clipboard && window.isSecureContext) {
+                    navigator.clipboard.writeText(generatedText)
+                        .then(finalizeCopy)
+                        .catch(() => fallbackCopy(generatedText));
+                } else {
+                    fallbackCopy(generatedText);
+                }
+
+                function fallbackCopy(text) {
+                    const textArea = document.createElement("textarea");
+                    textArea.value = text;
+                    textArea.style.position = "fixed";
+                    textArea.style.left = "-9999px";
+                    textArea.style.top = "0";
+                    document.body.appendChild(textArea);
+                    textArea.focus();
+                    textArea.select();
+                    try {
+                        document.execCommand('copy');
+                        finalizeCopy();
+                    } catch (err) {
+                        console.error('複製失敗', err);
+                    }
+                    document.body.removeChild(textArea);
+                }
+            };
+
+            const handleReset = () => {
+                if(window.confirm('確定要清空所有資料嗎？')) {
+                    setUnit('偵查隊'); setCaseType(''); setReportTime(''); setLocation('');
+                    setReportType('初報'); setPersonRole('嫌疑人'); setCustomPersonRole('');
+                    setPersonName(''); setIdNumber(''); setBirthDate(''); setSummary('');
+                    setIsSummaryEdited(false); setReporterName(''); setGeneratedText('');
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-100 p-3 md:p-8 text-slate-800">
+                    <div className="max-w-6xl mx-auto">
+                        <header className="mb-6 text-center md:text-left">
+                            <h1 className="text-2xl md:text-3xl font-bold text-slate-900 flex items-center justify-center md:justify-start gap-3">
+                                <Icon name="FileText" className="w-7 h-7 text-blue-600" />
+                                警政報告自動生成系統
+                            </h1>
+                            <p className="text-slate-500 mt-2 text-sm">App 模式優化：支援「加入主畫面」全螢幕使用</p>
+                        </header>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-10">
+                            <div className="lg:col-span-5 bg-white p-5 md:p-6 rounded-2xl shadow-md border border-slate-200">
+                                <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+                                    <h2 className="text-lg font-semibold">案件資訊錄入</h2>
+                                    <button onClick={handleReset} className="p-2 text-slate-400 hover:text-red-500 transition-colors">
+                                        <Icon name="RefreshCw" className="w-5 h-5" />
+                                    </button>
+                                </div>
+                                
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-bold text-slate-600">單位</label>
+                                            <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-500">
+                                                {options.units.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                                            </select>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-bold text-slate-600">報告類型</label>
+                                            <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-500">
+                                                {options.reportTypes.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                                            </select>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-bold text-slate-600">案類</label>
+                                            <input type="text" value={caseType} onChange={(e) => setCaseType(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-500" placeholder="例如：竊盜" />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label className="text-xs font-bold text-slate-600">報案時間</label>
+                                            <input type="datetime-local" value={reportTime} onChange={(e) => setReportTime(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-500" />
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-bold text-slate-600">地點</label>
+                                        <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none focus:border-blue-500" placeholder="輸入地點" />
+                                    </div>
+
+                                    <div className="bg-blue-50 p-3 rounded-xl space-y-3 border border-blue-100 shadow-inner">
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div className="space-y-1">
+                                                <label className="text-xs font-bold text-blue-700">身分</label>
+                                                <select value={personRole} onChange={(e) => setPersonRole(e.target.value)} className="w-full p-2 bg-white border border-blue-200 rounded-lg text-sm outline-none">
+                                                    {options.personRoles.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                                                </select>
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-xs font-bold text-blue-700">姓名</label>
+                                                <input type="text" value={personName} onChange={(e) => setPersonName(e.target.value)} className="w-full p-2 bg-white border border-blue-200 rounded-lg text-sm outline-none" placeholder="輸入姓名" />
+                                            </div>
+                                        </div>
+                                        {personRole === '其他' && (
+                                            <input type="text" value={customPersonRole} onChange={(e) => setCustomPersonRole(e.target.value)} className="w-full p-2 bg-white border border-blue-200 rounded-lg text-sm outline-none mb-2" placeholder="請輸入自訂身分名稱" />
+                                        )}
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <input type="text" value={idNumber} onChange={(e) => setIdNumber(e.target.value)} className="w-full p-2 bg-white border border-blue-200 rounded-lg text-sm uppercase outline-none" placeholder="身分證字號" />
+                                            <input type="text" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="w-full p-2 bg-white border border-blue-200 rounded-lg text-sm outline-none" placeholder="生日(70.01.01)" />
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-bold text-slate-600">案情摘要</label>
+                                        <textarea value={summary} onChange={(e) => {setSummary(e.target.value); setIsSummaryEdited(true);}} rows={4} className="w-full p-3 bg-slate-50 border border-slate-300 rounded-lg text-sm leading-relaxed outline-none focus:ring-1 focus:ring-blue-400" />
+                                    </div>
+                                    
+                                    <div className="space-y-1">
+                                        <label className="text-xs font-bold text-slate-600">職 報告人</label>
+                                        <input type="text" value={reporterName} onChange={(e) => setReporterName(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none" placeholder="職稱與姓名" />
+                                    </div>
+                                </div>
+
+                                <div className="mt-6">
+                                    <button onClick={handleGenerate} className="w-full bg-blue-600 text-white py-4 rounded-xl font-bold shadow-lg shadow-blue-200 hover:bg-blue-700 active:scale-95 transition-all flex items-center justify-center gap-2">
+                                        <Icon name="RefreshCw" className="w-5 h-5" />
+                                        生成報告預覽
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="lg:col-span-7 flex flex-col h-full">
+                                <div className="bg-white p-5 md:p-6 rounded-2xl shadow-md border border-slate-200 flex-grow flex flex-col">
+                                    <div className="flex justify-between items-center mb-4 pb-3 border-b border-slate-100">
+                                        <h2 className="text-lg font-semibold text-slate-800">報告預覽</h2>
+                                        {generatedText && (
+                                            <button onClick={handleCopy} className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all active:scale-95 ${isCopied ? 'bg-green-600 text-white' : 'bg-blue-600 text-white shadow-lg shadow-blue-200'}`}>
+                                                {isCopied ? <Icon name="CheckCircle2" className="w-4 h-4" /> : <Icon name="ClipboardCopy" className="w-4 h-4" />}
+                                                {isCopied ? '已複製' : '一鍵複製'}
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="flex-grow">
+                                        {generatedText ? (
+                                            <textarea readOnly value={generatedText} className="w-full h-full min-h-[450px] preview-area p-4 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 leading-7 resize-none font-mono text-sm md:text-base border-l-4 border-l-blue-400 focus:outline-none" />
+                                        ) : (
+                                            <div className="w-full h-full min-h-[450px] border-2 border-dashed border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-400 bg-slate-50/50">
+                                                <Icon name="FileText" className="w-12 h-12 mb-3 opacity-10" />
+                                                <p className="text-sm font-medium text-center px-4">請在左側填寫資料後<br/>點擊「生成報告預覽」</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
